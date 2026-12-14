@@ -16,7 +16,7 @@ import random
 from models.unet import UNet
 from models.unet_conditioned import CondUNet
 from physics.inpainting import Inpainting
-from rei.closure.ear_end2end import interpolate_mask, structured_mask, apply_d4
+from ear.closure.ear_end2end import interpolate_mask, structured_mask, apply_d4
 
 
 
@@ -58,7 +58,7 @@ def test_inpainting(net_name, net_ckp , transform, network_type, sigma, device):
         unet = UNet(in_channels=3, out_channels=3, residual=True, compact=5,
                 circular_padding=True, cat=True).to(device)
 
-    dataloader = CVDB_CVPR(dataset_name='original_images_noequi', mode='test', batch_size=1,
+    dataloader = CVDB_CVPR(dataset_name='Urban100', mode='test', batch_size=1,
                            shuffle=False, crop_size=(512, 512), resize=True)
 
     physics = Inpainting(img_heigth=256, img_width=256,
@@ -100,18 +100,12 @@ def test_inpainting(net_name, net_ckp , transform, network_type, sigma, device):
 
         y = physics.A(x, add_noise=True)
 
-        #psnr_fbp.append(cal_psnr(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        #ssim_fbp.append(cal_ssim(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        #psnr_fbp.append(cal_psnr(y, x))
-        #ssim_fbp.append(cal_ssim(y, x))
-        #mse_fbp.append(cal_mse(y, x))
 
         
         if network_type == 'R':
             with torch.no_grad():
-                #x_net = unet(y)
-                #x_net = y + (1-Mb)*unet(y)
-                x_net = (1-Mb)*unet(y) + Mb*sum([structured_mask(y,step) * unet(interpolate_mask(y, structured_mask(y,step), (1-structured_mask(y,step)), Mb)) for step in range(4)])
+                x_net = unet(y)
+                #x_net = (1-Mb)*unet(y) + Mb*sum([structured_mask(y,step) * unet(interpolate_mask(y, structured_mask(y,step), (1-structured_mask(y,step)), Mb)) for step in range(4)])
         if network_type == 'supervised':
             with torch.no_grad():
                 x_net = unet(y)
@@ -148,19 +142,20 @@ def test_inpainting(net_name, net_ckp , transform, network_type, sigma, device):
             
             x_net = y + (1.0-Mb) * (num / denom)
 
-        #psnr_fbp.append(cal_psnr(y, x, mask = denom))
-        #ssim_fbp.append(cal_ssim(y, x, mask = denom))
-        #psnr_net.append(cal_psnr(x_net, x, mask = denom))
-        #ssim_net.append(cal_ssim(x_net, x, mask = denom))
-        psnr_fbp.append(cal_psnr(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        ssim_fbp.append(cal_ssim(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        mse_fbp.append(cal_mse(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        psnr_net.append(cal_psnr(x_net, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        ssim_net.append(cal_ssim(x_net, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        mse_net.append(cal_mse(x_net, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
-        #psnr_net.append(cal_psnr(x_net, x))
-        #ssim_net.append(cal_ssim(x_net, x))
-        #mse_net.append(cal_mse(x_net, x))
+
+        #psnr_fbp.append(cal_psnr(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
+        #ssim_fbp.append(cal_ssim(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
+        #mse_fbp.append(cal_mse(y, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
+        #psnr_net.append(cal_psnr(x_net, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
+        #ssim_net.append(cal_ssim(x_net, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
+        #mse_net.append(cal_mse(x_net, x, mask = (1-Mb).unsqueeze(0).unsqueeze(0).expand_as(x)))
+
+        psnr_fbp.append(cal_psnr(y, x))
+        ssim_fbp.append(cal_ssim(y, x))
+        mse_fbp.append(cal_mse(y, x))
+        psnr_net.append(cal_psnr(x_net, x))
+        ssim_net.append(cal_ssim(x_net, x))
+        mse_net.append(cal_mse(x_net, x))
         
         y = torch.clamp(y, 0.0, 1.0)
         array = y.cpu().mul(255).byte().numpy()
@@ -177,13 +172,14 @@ def test_inpainting(net_name, net_ckp , transform, network_type, sigma, device):
         #array = np.transpose(array, (1, 2, 0))
         img = Image.fromarray(array[0][0])
         img.save(save_path_act + '/x.png')
-        '''
-        y = torch.clamp(y, 0.0, 1.0)
-        x_net = torch.clamp(x_net, 0.0, 1.0)
-        save_svg(y.cpu().mul(255).byte().numpy(), save_path_act + "/y.svg")
-        save_svg(x_net.cpu().mul(255).byte().numpy(), save_path_act + "/x_net.svg")
-        save_svg(x.cpu().mul(255).byte().numpy(), save_path_act + "/x.svg")
-        '''
+
+        
+        #y = torch.clamp(y, 0.0, 1.0)
+        #x_net = torch.clamp(x_net, 0.0, 1.0)
+        #save_svg(y.cpu().mul(255).byte().numpy(), save_path_act + "/y.svg")
+        #save_svg(x_net.cpu().mul(255).byte().numpy(), save_path_act + "/x_net.svg")
+        #save_svg(x.cpu().mul(255).byte().numpy(), save_path_act + "/x.svg")
+        
         with open(save_path_act + '/psnr.csv', 'a', newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["Start psnr: {} Reconstruction psnr: {}".format(psnr_fbp[-1], psnr_net[-1])])
@@ -201,39 +197,9 @@ def test_inpainting(net_name, net_ckp , transform, network_type, sigma, device):
 if __name__ == '__main__':
     device = 'cuda'
     
-    net_ckp_ipt = './ckp/rei_ran_squares_flip_batch_noise/ckp.pth.tar'
-    test_inpainting(net_name='rei',net_ckp=net_ckp_ipt, transform=apply_vflip, network_type = 'supervised', sigma=0.05, device=device)
-    print("")
-    net_ckp_ipt = './ckp/rei_ran_squares_d4_batch_noise/ckp.pth.tar'
-    test_inpainting(net_name='rei',net_ckp=net_ckp_ipt, transform=apply_d4, network_type = 'supervised', sigma=0.05, device=device)
-    print("")
-    
-    net_ckp_ipt = './ckp/rei_ran_squares_8trans_batch_noise/ckp.pth.tar'
-    test_inpainting(net_name='rei',net_ckp=net_ckp_ipt, transform=apply_translation, network_type = 'supervised', sigma=0.05, device=device)
-    print("")
-    print("")
-    
-    net_ckp_ipt = './ckp/fR_ran_squares_flip_batch_noise/f_ckp.pth.tar'
-    test_inpainting(net_name='ear_f',net_ckp=net_ckp_ipt, transform=apply_vflip, network_type = 'f', sigma=0.05, device=device)
-    net_ckp_ipt = './ckp/fR_ran_squares_flip_batch_noise/R_ckp.pth.tar'
-    test_inpainting(net_name='ear_R',net_ckp=net_ckp_ipt, transform=apply_vflip, network_type = 'R', sigma=0.05, device=device)
-    print("")
-    
-    #net_ckp_ipt = './ckp/fR_ran_squares_d4_batch/f_ckp.pth.tar'
-    #test_inpainting(net_name='ear_f',net_ckp=net_ckp_ipt, transform=apply_d4, network_type = 'f', sigma=0.0, device=device)
-    #net_ckp_ipt = './ckp/fR_ran_squares_d4_batch/R_ckp.pth.tar'
-    #test_inpainting(net_name='ear_R',net_ckp=net_ckp_ipt, transform=apply_d4, network_type = 'R', sigma=0.0, device=device)
-    #print("")
-    
-    net_ckp_ipt = './ckp/fR_ran_squares_8trans8_batch_noise/f_ckp.pth.tar'
-    test_inpainting(net_name='ear_f',net_ckp=net_ckp_ipt, transform=apply_translation, network_type = 'f', sigma=0.05, device=device)
-    net_ckp_ipt = './ckp/fR_ran_squares_8trans8_batch_noise/R_ckp.pth.tar'
-    test_inpainting(net_name='ear_R',net_ckp=net_ckp_ipt, transform=apply_translation, network_type = 'R', sigma=0.05, device=device)
-    print("")
-    print("")
-    
-    net_ckp_ipt = './ckp/sup_ran_squares_8trans_batch_noise_frühes_R/S_f_ckp.pth.tar'
-    test_inpainting(net_name='sup_f',net_ckp=net_ckp_ipt, transform=apply_translation, network_type = 'supervised_f', sigma=0.05, device=device)
-    net_ckp_ipt = './ckp/sup_ran_squares_8trans_batch_noise_frühes_R/S_R_ckp.pth.tar'
-    test_inpainting(net_name='sup_R',net_ckp=net_ckp_ipt, transform=apply_translation, network_type = 'supervised', sigma=0.05, device=device)
+    net_ckp_ipt = './ckp/test_model/f_ckp.pth.tar'
+    test_inpainting(net_name='ear_f',net_ckp=net_ckp_ipt, transform=apply_vflip, network_type = 'f', sigma=0.0, device=device)
+
+    net_ckp_ipt = './ckp/test_model/R_ckp.pth.tar'
+    test_inpainting(net_name='ear_R',net_ckp=net_ckp_ipt, transform=apply_vflip, network_type = 'R', sigma=0.0, device=device)
     

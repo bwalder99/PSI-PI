@@ -15,153 +15,6 @@ import random
 from transforms.translation import apply_translation, apply_vflip, apply_d4
 
 
-
-def closure_f_end2end(
-    net,
-    dataloader,
-    optimizer,
-    criterion,
-    G,
-    physics,
-    transform,
-    device,
-    fabric,
-    dtype=torch.float32,
-    report=True
-):
-    net.train()
-    loss_seq = []
-
-    Mb = physics.mask.to(device).type(dtype)
-    M1b = 1.0 - Mb
-
-    for x in dataloader:
-        x = x[0] if isinstance(x, list) else x
-        if x.dim() == 3:
-            x = x.unsqueeze(1)
-        x = x.to(device, dtype=dtype, non_blocking=True)
-
-        y = physics.A(x, add_noise=True)
-
-        optimizer.zero_grad(set_to_none=True)
-
-        if transform is apply_translation:
-            k = 8
-            G_sample = random.sample(G, k)
-        elif transform is apply_vflip:
-            G_sample = [(0, (0, 0))]
-            k = 1
-        elif transform is apply_d4:
-            k = len(G)
-            G_sample = G
-
-        loss_g = 0.0
-
-        for _, shift in G_sample:
-            Tgy = transform(y, shift)
-            Tg_b = transform(Mb, shift)
-
-            inp = Mb * Tgy
-
-            inp_mask = Tg_b.unsqueeze(0).unsqueeze(0)
-            inp_mask = inp_mask.expand(x.size(0), -1, -1, -1)
-
-            pred = net(inp, inp_mask)
-
-            pred_masked = M1b * Tg_b * pred
-            target = M1b * Tgy
-
-            loss_g = loss_g + criterion(pred_masked, target)
-
-        loss_g = loss_g / k
-
-        fabric.backward(loss_g)
-        optimizer.step()
-
-        loss_seq.append(loss_g.detach().item())
-
-    return np.mean(loss_seq) if report else loss_seq
-
-
-def f_g(f_base, transform, x, shift):
-    x_shifted = transform(x, (-shift[0], -shift[1]))
-    out = f_base(x_shifted)
-    return transform(out, shift)
-
-
-def closure_R_end2end(
-    R_net,
-    f_net,
-    dataloader,
-    optimizer,
-    criterion,
-    G,
-    physics,
-    transform,
-    lambda_meas,
-    lambda_null,
-    device,
-    fabric,
-    dtype=torch.float32,
-    report=True
-):
-    R_net.train()
-    f_net.eval()
-
-    loss_meas_seq = []
-    loss_null_seq = []
-    loss_seq = []
-
-    mask_b = physics.mask.to(device).type(dtype)
-    M1b = 1.0 - mask_b
-
-    for x in dataloader:
-        x = x[0] if isinstance(x, list) else x
-        if x.dim() == 3:
-            x = x.unsqueeze(1)
-        x = x.to(device, dtype=dtype, non_blocking=True)
-        y = physics.A(x, add_noise=True)
-
-        optimizer.zero_grad(set_to_none=True)
-
-        Ry = R_net(y)
-        
-        # measurement loss
-        sigma = physics.noise_model['sigma']
-        if sigma == 0:
-            L_meas = criterion(mask_b * Ry, y)
-        elif sigma > 0:
-            step = random.randint(0, 15)
-            L_meas = noise2self_measurement_loss(y, R_net, mask_b, criterion, step, device)
-        
-        # null-space target N_theta(y)
-        with torch.no_grad():
-            N_theta, r_mask = compute_nullspace_target(
-                y, f_net, G, mask_b, transform, device
-            )
-        
-        # null-space loss
-        L_null = criterion(r_mask * M1b * Ry, r_mask * N_theta)
-        
-        # total loss
-        loss = lambda_meas * L_meas + lambda_null * L_null
-
-        fabric.backward(loss)
-        optimizer.step()
-
-        loss_meas_seq.append(L_meas.item())
-        loss_null_seq.append(L_null.item())
-        loss_seq.append(loss.item())
-
-    result = [
-        np.mean(loss_meas_seq),
-        np.mean(loss_null_seq),
-        np.mean(loss_seq)
-    ]
-
-    return result if report else loss_seq
-
-
 def closure_joint_end2end(
     f_net,
     R_net,
@@ -207,7 +60,7 @@ def closure_joint_end2end(
         y = physics.A(x, add_noise=True)
 
         # --------------------
-        # f-step (wie closure_f_end2end)
+        # f-step
         # --------------------
         optimizer_f.zero_grad(set_to_none=True)
 
@@ -244,7 +97,7 @@ def closure_joint_end2end(
         loss_f_seq.append(loss_g.detach().item())
 
         # --------------------
-        # R-step (wie closure_R_end2end)
+        # R-step
         # --------------------
         optimizer_R.zero_grad(set_to_none=True)
 
@@ -489,7 +342,7 @@ def validate_joint_end2end(
             n_elements += n
 
     # -----------------------------------------
-    # Global über alle GPUs aggregieren
+    # Global GPU aggregation
     # -----------------------------------------
 
     if dist.is_available() and dist.is_initialized():
