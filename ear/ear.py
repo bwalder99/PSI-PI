@@ -73,7 +73,11 @@ class EAR(object):
             cat=True
         )
 
-        if pretrained:
+        # Optionales Pretraining
+            checkpoint_f = torch.load(
+                os.path.join(pretrained, 'f_ckp.pth.tar'),
+                map_location=self.device
+            )
             checkpoint_f = torch.load(pretrained+"f_ckp.pth.tar", map_location=self.device)
             generator_f.load_state_dict(checkpoint_f['state_dict'])
             checkpoint_R = torch.load(pretrained+"R_ckp.pth.tar", map_location=self.device)
