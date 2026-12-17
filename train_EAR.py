@@ -57,6 +57,13 @@ def main():
 
     # Fabric assigns the correct GPU automatically
     device = fabric.device  # e.g., 'cuda:0', 'cuda:1' per rank [^1]
+    world_size = fabric.world_size
+    if args.batch_size < world_size or args.batch_size % world_size != 0:
+        raise ValueError(
+            f"--batch_size ({args.batch_size}) must be a positive multiple "
+            f"of the Fabric world size ({world_size})"
+        )
+    per_device_batch_size = args.batch_size // world_size
 
     pretrained =  False
     lr_cos = False
@@ -80,21 +87,18 @@ def main():
 
     # Build dataloader and let Fabric set up distributed sampling
     dataloader = CVDB_CVPR(dataset_name='Urban100', mode='train',
-                           batch_size=int(args.batch_size/(args.num_nodes*args.devices)), shuffle=False, crop_size=(512, 512),
+                           batch_size=per_device_batch_size, shuffle=False, crop_size=(512, 512),
                            resize=True) 
     dataloader = fabric.setup_dataloaders(dataloader)  # distribute and add sampler
 
     validation_set = CVDB_CVPR(dataset_name='Urban100', mode='val',
-                               batch_size=int(args.batch_size/(args.num_nodes*args.devices)), shuffle=False, crop_size=(512, 512),
+                               batch_size=per_device_batch_size, shuffle=False, crop_size=(512, 512),
                                resize=True)
     validation_set = fabric.setup_dataloaders(validation_set)
     
     physics = Inpainting(img_heigth=256, img_width=256,
                          mask_rate=args.mask_rate, device=device, noise_model=noise_model)  # per-rank device [^1]
 
-
-
-    
 
     # Example finite group G
     #G = [(i, (i, i)) for i in range(7)]

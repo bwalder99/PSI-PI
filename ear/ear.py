@@ -74,13 +74,16 @@ class EAR(object):
         )
 
         # Optionales Pretraining
+        if pretrained:
             checkpoint_f = torch.load(
                 os.path.join(pretrained, 'f_ckp.pth.tar'),
                 map_location=self.device
             )
-            checkpoint_f = torch.load(pretrained+"f_ckp.pth.tar", map_location=self.device)
             generator_f.load_state_dict(checkpoint_f['state_dict'])
-            checkpoint_R = torch.load(pretrained+"R_ckp.pth.tar", map_location=self.device)
+            checkpoint_R = torch.load(
+                os.path.join(pretrained, 'R_ckp.pth.tar'),
+                map_location=self.device
+            )
             generator_R.load_state_dict(checkpoint_R['state_dict'])
 
         criterion = torch.nn.MSELoss().to(self.device)
@@ -94,11 +97,9 @@ class EAR(object):
         log = None
         if fabric.global_rank == 0:
             log = LOG(save_path, filename='training_loss',
-                    field_name=['epoch', 'loss_f', 'val_f', 'meas_loss', 'null_loss', 'loss_R', 'val_R'])
+                    field_name=['epoch', 'loss_f', 'meas_loss', 'null_loss', 'loss_R', 'val_R'])
 
-        best_val_loss_f = float("inf")
-        patience_counter_f = 0
-        exit_counter_f = 0
+
         best_val_loss_R = float("inf")
         patience_counter_R = 0
         exit_counter_R = 0
@@ -121,26 +122,25 @@ class EAR(object):
                 self.dtype, report_psnr
             )
 
-            val_f, val_R = validate_joint_end2end(
+            val_R = validate_joint_end2end(
                 generator_f, generator_R, validation_set, criterion_val,
                 G, physics, transform, lambda_meas, lambda_null, self.device, fabric, save_path, self.dtype
             )
             
 
             if fabric.global_rank == 0:
-                log.record(epoch + 1, loss_f, val_f, loss_meas, loss_null, loss_R, val_R)
-                print('{}\tEpoch[{}/{}]\tf={:.4e}\tval_f={:.4e}\tmeas={:.4e}\tnull={:.4e}\tR={:.4e}\tval_R={:.4e}'
-                    .format(get_timestamp(), epoch, epochs, loss_f, val_f, loss_meas, loss_null, loss_R, val_R))
+                log.record(epoch + 1, loss_f, loss_meas, loss_null, loss_R, val_R)
+                print('{}\tEpoch[{}/{}]\tf={:.4e}\tmeas={:.4e}\tnull={:.4e}\tR={:.4e}\tval_R={:.4e}'
+                    .format(get_timestamp(), epoch, epochs, loss_f, loss_meas, loss_null, loss_R, val_R))
 
-                # Checkpoints
-                if val_f < best_val_loss_f:
+
+                if val_R < best_val_loss_R:
                     state_f = {'epoch': epoch,
                             'state_dict': self._unwrap(generator_f).state_dict(),
                             'optimizer': optimizer_f.state_dict(),
                             'args': args.__dict__}
                     torch.save(state_f, os.path.join(save_path, 'f_ckp.pth.tar'))
 
-                if val_R < best_val_loss_R:
                     state_R = {'epoch': epoch,
                             'state_dict': self._unwrap(generator_R).state_dict(),
                             'optimizer': optimizer_R.state_dict(),
@@ -162,7 +162,7 @@ class EAR(object):
                             "ckp_f_{}.pth.tar".format(epoch)
                         )
                     )
-                if save_ckp and epoch > 0 and epoch % ckp_interval == 0:
+
                     state = {
                         "epoch": epoch,
                         "state_dict": self._unwrap(generator_R).state_dict(),
@@ -192,12 +192,21 @@ class EAR(object):
                     torch.save(state_R, os.path.join(save_path, 'R_ckp_{}.pth.tar'.format(epoch)))
 
 
-                best_val_loss_f, patience_counter_f, exit_counter_f = adjust_learning_rate(optimizer_f, epoch, lr['G'], lr_cos, epochs, val_f,
-                                best_val_loss_f, patience_counter_f, exit_counter_f, patience=10, min_delta=1e-8, factor=0.5)
-
                 best_val_loss_R, patience_counter_R, exit_counter_R = adjust_learning_rate(optimizer_R, epoch, lr['G'], lr_cos, epochs, val_R,
-                    best_val_loss_R, min(exit_counter_f-11,patience_counter_R), exit_counter_R, patience=10, min_delta=1e-8, factor=0.5)
+                    best_val_loss_R, patience_counter_R, exit_counter_R, patience=10, min_delta=1e-8, factor=0.5)
 
+            lr_R = torch.tensor(
+                optimizer_R.param_groups[0]["lr"],
+                device=self.device
+            )
+
+            torch.distributed.broadcast(lr_R, src=0)
+
+            for param_group in optimizer_R.param_groups:
+                param_group["lr"] = lr_R.item()
+
+            for param_group in optimizer_f.param_groups:
+                param_group["lr"] = lr_R.item()
 
             # -----------------------------------------
             # Early stopping synchronisieren
@@ -205,8 +214,7 @@ class EAR(object):
 
             stop_training = torch.tensor(
                 int(
-                    exit_counter_f > 65
-                    and exit_counter_R > 65
+                    exit_counter_R > 65
                 ),
                 device=self.device,
                 dtype=torch.int
@@ -219,31 +227,7 @@ class EAR(object):
 
             if stop_training.item() == 1:
                 break
-
-            # -----------------------------------------
-            # LR synchronisieren
-            # -----------------------------------------
-
-            lr_f = torch.tensor(
-                optimizer_f.param_groups[0]["lr"],
-                device=self.device
-            )
-
-            lr_R = torch.tensor(
-                optimizer_R.param_groups[0]["lr"],
-                device=self.device
-            )
-
-            torch.distributed.broadcast(lr_f, src=0)
-            torch.distributed.broadcast(lr_R, src=0)
-
-            for param_group in optimizer_f.param_groups:
-                param_group["lr"] = lr_f.item()
-
-            for param_group in optimizer_R.param_groups:
-                param_group["lr"] = lr_R.item()
         
         if fabric.global_rank == 0 and log is not None:
             log.close()
-
 
